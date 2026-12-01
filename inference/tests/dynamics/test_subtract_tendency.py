@@ -46,13 +46,14 @@ def _write_grib_fields(path, param_names, values_list, *, levels=None) -> None:
     with open(str(path), "wb") as f:
         for i, (param, vals) in enumerate(zip(param_names, values_list)):
             sample_id = eccodes.codes_grib_new_from_samples("reduced_gg_pl_32_grib2")
-            eccodes.codes_set(sample_id, "shortName", param)
             eccodes.codes_set(sample_id, "date", 20200101)
+            # Set typeOfLevel before shortName, otherwise the parameter is re-resolved for the old level type
             if levels is not None:
-                eccodes.codes_set(sample_id, "level", levels[i])
                 eccodes.codes_set(sample_id, "typeOfLevel", "isobaricInhPa")
+                eccodes.codes_set(sample_id, "level", levels[i])
             else:
-                eccodes.codes_set(sample_id, "typeOfLevel", "surface")
+                eccodes.codes_set(sample_id, "typeOfLevel", "meanSea")
+            eccodes.codes_set(sample_id, "shortName", param)
             eccodes.codes_set_values(sample_id, vals.astype(np.float64))
             eccodes.codes_write(sample_id, f)
             eccodes.codes_release(sample_id)
@@ -122,6 +123,14 @@ class TestSubtractTendency:
                 assert f"{p}_{lev}" in plugin._tendency_np
         for p in tendency_files["param_sfc"]:
             assert p in plugin._tendency_np
+
+    def test_tendency_values_follow_requested_order(self, tendency_files):
+        """The loaded arrays are the ones written for that parameter and level."""
+        plugin = self._make_plugin(tendency_files)
+        expected = {**tendency_files["pl_values"], **tendency_files["sfc_values"]}
+        assert set(plugin._tendency_np) == set(expected)
+        for name, values in expected.items():
+            np.testing.assert_allclose(plugin._tendency_np[name], values, rtol=1e-6, atol=1e-6)
 
     def test_process_subtracts_correctly(self, tendency_files):
         plugin = self._make_plugin(tendency_files)

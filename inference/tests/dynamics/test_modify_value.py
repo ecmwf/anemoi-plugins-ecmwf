@@ -18,19 +18,17 @@ from pytest_mock import MockerFixture
 from anemoi.plugins.ecmwf.inference.dynamics.modify_value import ModifyValuePlugin
 
 
-def make_field(param: str) -> ekd.ArrayField:
-    return ekd.ArrayField(
-        np.random.random((100,)),
-        {
-            "shortName": param,
-        },
+def make_field(param: str) -> ekd.Field:
+    return ekd.Field.from_components(
+        values=np.random.random((100,)),
+        parameter={"variable": param},
     )
 
 
 @pytest.fixture
 def mock_fields() -> ekd.FieldList:
     params = ["2t", "msl"]
-    return ekd.FieldList.from_fields(map(make_field, params))
+    return ekd.create_fieldlist([make_field(param) for param in params])
 
 
 @pytest.mark.parametrize("value", [1.0, -5.5, 0.0])
@@ -46,13 +44,13 @@ def test_modify_value(mocker: MockerFixture, mock_fields: ekd.FieldList, value):
     assert isinstance(new_state, ekd.FieldList)
     assert len(new_state) == len(mock_fields)
 
-    original_2t = mock_fields.sel(shortName="2t")[0].to_numpy()
-    modified_2t = new_state.sel(shortName="2t")[0].to_numpy()
+    original_2t = mock_fields.sel(**{"parameter.variable": "2t"})[0].to_numpy()
+    modified_2t = new_state.sel(**{"parameter.variable": "2t"})[0].to_numpy()
     np.testing.assert_array_equal(modified_2t, original_2t + value)
 
     # check that other fields are unchanged
-    original_msl = mock_fields.sel(shortName="msl")[0].to_numpy()
-    modified_msl = new_state.sel(shortName="msl")[0].to_numpy()
+    original_msl = mock_fields.sel(**{"parameter.variable": "msl"})[0].to_numpy()
+    modified_msl = new_state.sel(**{"parameter.variable": "msl"})[0].to_numpy()
     np.testing.assert_array_equal(modified_msl, original_msl)
 
 
@@ -75,11 +73,11 @@ def test_modify_value_with_numpy_file(mocker: MockerFixture, mock_fields: ekd.Fi
     assert isinstance(new_state, ekd.FieldList)
     assert len(new_state) == len(mock_fields)
 
-    original_2t = mock_fields.sel(shortName="2t")[0].to_numpy()
-    modified_2t = new_state.sel(shortName="2t")[0].to_numpy()
+    original_2t = mock_fields.sel(**{"parameter.variable": "2t"})[0].to_numpy()
+    modified_2t = new_state.sel(**{"parameter.variable": "2t"})[0].to_numpy()
     np.testing.assert_array_equal(modified_2t, original_2t + value)
 
     # check that other fields are unchanged
-    original_msl = mock_fields.sel(shortName="msl")[0].to_numpy()
-    modified_msl = new_state.sel(shortName="msl")[0].to_numpy()
+    original_msl = mock_fields.sel(**{"parameter.variable": "msl"})[0].to_numpy()
+    modified_msl = new_state.sel(**{"parameter.variable": "msl"})[0].to_numpy()
     np.testing.assert_array_equal(modified_msl, original_msl)

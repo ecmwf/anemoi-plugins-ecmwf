@@ -109,14 +109,16 @@ def mir_regrid(
 
         output_buffer = io.BytesIO()
         job.execute(mir.PyGribInput(input_buffer), mir.PyGribOutput(output_buffer))
-        regridded = ekd.from_source("memory", output_buffer.getvalue())[0]
+        regridded = ekd.from_source("memory", output_buffer.getvalue()).to_fieldlist()[0]
 
         input_buffer.close()
         output_buffer.close()
 
         if grid_uid:
-            regridded.handle.set("uuidOfHGrid", grid_uid)
+            # The GRIB handle is available through the "handle" metadata key.
+            # The field keeps a reference to it, so setting the key in place updates the field.
+            regridded.metadata("handle").set("uuidOfHGrid", grid_uid)
 
         out_fields.append(regridded)
 
-    return ekd.FieldList.from_fields(out_fields)
+    return ekd.create_fieldlist(out_fields)

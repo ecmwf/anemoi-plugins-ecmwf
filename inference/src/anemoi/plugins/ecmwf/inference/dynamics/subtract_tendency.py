@@ -98,7 +98,11 @@ class SubtractTendencyPlugin(Processor):
         tendency: dict[str, np.ndarray] = {}
 
         # --- Pressure levels ---
-        tend_pl = ekd.from_source("file", self._tend_pl_path).order_by(param=self._param_pl, level=self._level_pl)
+        tend_pl = (
+            ekd.from_source("file", self._tend_pl_path)
+            .to_fieldlist()
+            .order_by(**{"parameter.variable": self._param_pl, "vertical.level": self._level_pl})
+        )
         tend_pl_values = tend_pl.to_numpy()  # shape (n_fields, n_gridpoints)
 
         idx = 0
@@ -109,8 +113,12 @@ class SubtractTendencyPlugin(Processor):
                 idx += 1
 
         # --- Surface ---
-        tend_sfc = ekd.from_source("file", self._tend_sfc_path).order_by(param=self._param_sfc)
-        tend_sfc_values = tend_sfc.values  # shape (n_fields, n_gridpoints)
+        tend_sfc = (
+            ekd.from_source("file", self._tend_sfc_path)
+            .to_fieldlist()
+            .order_by(**{"parameter.variable": self._param_sfc})
+        )
+        tend_sfc_values = tend_sfc.to_numpy()  # shape (n_fields, n_gridpoints)
 
         for i, param in enumerate(self._param_sfc):
             tendency[param] = tend_sfc_values[i].astype(np.float32)

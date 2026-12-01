@@ -10,7 +10,6 @@
 
 from collections import defaultdict
 from pathlib import Path
-from unittest.mock import MagicMock
 from unittest.mock import patch
 
 import earthkit.data as ekd
@@ -58,13 +57,13 @@ def _retrieve(mock_metadata, patches) -> list[dict]:
     mock_metadata.grid = None
     mock_metadata.area = None
 
-    fieldlist = MagicMock(spec=ekd.FieldList)
+    fieldlist = ekd.create_fieldlist()
     with (
         patch(f"{MODULE}._rename_params", return_value=fieldlist),
-        patch(f"{MODULE}.MIRRegrid"),
-        patch(f"{MODULE}.ekd.SimpleFieldList"),
+        patch(f"{MODULE}.MIRRegrid") as regrid,
         patch(f"{MODULE}.ekd.from_source") as from_source,
     ):
+        regrid.return_value.forward.return_value = fieldlist
         plugin.retrieve(["2t", "z_500"], dates=[])
 
     assert mock_metadata.mars_requests.call_args.kwargs["type"] == "fc"

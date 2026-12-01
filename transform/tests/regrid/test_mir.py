@@ -58,13 +58,13 @@ class TestMirRegridCases:
         """The number of values matches the GRIB header (and the expected count, if known)."""
         out = regrid(grib_fieldlist, **case.regrid_kwargs())[0]
 
-        assert len(out.values) == out.metadata("numberOfDataPoints")
+        assert len(out.to_numpy(flatten=True)) == out.metadata("numberOfDataPoints")
         if case.npoints() is not None:
-            assert len(out.values) == case.npoints()
+            assert len(out.to_numpy(flatten=True)) == case.npoints()
 
     def test_constant_values_preserved(self, grib_fieldlist, case):
         """A constant field stays finite and constant."""
-        values = regrid(grib_fieldlist, **case.regrid_kwargs())[0].values
+        values = regrid(grib_fieldlist, **case.regrid_kwargs())[0].to_numpy(flatten=True)
 
         assert np.isfinite(values).all()
         np.testing.assert_allclose(values, BASE_VALUE, atol=ATOL)
@@ -81,7 +81,7 @@ class TestMirRegridStructured:
 
     def test_empty_fieldlist_returns_early(self):
         """Empty fieldlists are returned immediately without calling MIR."""
-        result = mir_regrid(ekd.SimpleFieldList(), "O16")
+        result = mir_regrid(ekd.create_fieldlist(), "O16")
 
         assert len(result) == 0
 
@@ -90,7 +90,7 @@ class TestMirRegridStructured:
         result_list = regrid(grib_fieldlist, [1.0, 1.0])
         result_str = regrid(grib_fieldlist, "1.0/1.0")
 
-        np.testing.assert_array_equal(result_list[0].values, result_str[0].values)
+        np.testing.assert_array_equal(result_list[0].to_numpy(flatten=True), result_str[0].to_numpy(flatten=True))
 
     def test_multiple_fields(self, grib_fieldlist):
         """Multiple fields are regridded, each keeping its own constant value."""
@@ -98,22 +98,22 @@ class TestMirRegridStructured:
 
         assert len(result) == 3
         for i, field in enumerate(result):
-            assert np.isfinite(field.values).all()
-            np.testing.assert_allclose(field.values, 250.0 + i * 10.0, atol=ATOL)
+            assert np.isfinite(field.to_numpy(flatten=True)).all()
+            np.testing.assert_allclose(field.to_numpy(flatten=True), 250.0 + i * 10.0, atol=ATOL)
 
     def test_coarser_grid_has_fewer_points(self, grib_fieldlist):
         """O16 has fewer points than the O32 source."""
         source = grib_fieldlist(grid=SOURCE_GRID)
         result = regrid(grib_fieldlist, "O16")
 
-        assert len(result[0].values) < len(source[0].values)
+        assert len(result[0].to_numpy(flatten=True)) < len(source[0].to_numpy(flatten=True))
 
     def test_area_has_fewer_points(self, grib_fieldlist):
         """An area constraint produces fewer points than the global grid."""
         result_global = regrid(grib_fieldlist, "O16")
         result_area = regrid(grib_fieldlist, "O16", area=[90, 0, 0, 180])
 
-        assert len(result_area[0].values) < len(result_global[0].values)
+        assert len(result_area[0].to_numpy(flatten=True)) < len(result_global[0].to_numpy(flatten=True))
 
 
 class TestMirRegridUnstructured:
@@ -133,9 +133,9 @@ class TestMirRegridUnstructured:
 
         assert len(result) == 3
         for i, field in enumerate(result):
-            assert len(field.values) == len(self.LATITUDES)
-            assert np.isfinite(field.values).all()
-            np.testing.assert_allclose(field.values, 250.0 + i * 10.0, atol=ATOL)
+            assert len(field.to_numpy(flatten=True)) == len(self.LATITUDES)
+            assert np.isfinite(field.to_numpy(flatten=True)).all()
+            np.testing.assert_allclose(field.to_numpy(flatten=True), 250.0 + i * 10.0, atol=ATOL)
 
     def test_to_numpy(self, grib_fieldlist):
         """Values of the unstructured output are retrievable via ``to_numpy``."""
@@ -148,21 +148,21 @@ class TestMirRegridUnstructured:
 
         flat = out.to_numpy(flatten=True)
         assert flat.shape == (len(self.LATITUDES),)
-        np.testing.assert_array_equal(flat, out.values)
+        np.testing.assert_array_equal(flat, array)
 
     def test_to_latlon(self, grib_fieldlist):
         """Lat/lon coordinates are retrievable from the unstructured output."""
         out = regrid(grib_fieldlist, UNSTRUCTURED_GRID)[0]
 
-        ll = out.to_latlon(flatten=True)
-        np.testing.assert_allclose(ll["lat"], self.LATITUDES)
-        np.testing.assert_allclose(ll["lon"], self.LONGITUDES)
+        lat, lon = out.geography.latlons()
+        np.testing.assert_allclose(lat, self.LATITUDES)
+        np.testing.assert_allclose(lon, self.LONGITUDES)
 
     def test_grid_points(self, grib_fieldlist):
-        """Grid points are retrievable from the unstructured output."""
+        """Flattened grid points are retrievable from the unstructured output."""
         out = regrid(grib_fieldlist, UNSTRUCTURED_GRID)[0]
 
-        lat, lon = out.grid_points()
+        lat, lon = out.geography.latlons(flatten=True)
         np.testing.assert_allclose(lat, self.LATITUDES)
         np.testing.assert_allclose(lon, self.LONGITUDES)
 
@@ -184,7 +184,7 @@ class TestMirRegridO1280Area:
     def test_points_within_area(self, grib_fieldlist):
         """All output points lie inside the requested area."""
         result = regrid(grib_fieldlist, self.GRID, area=self.AREA)
-        lat, lon = result[0].grid_points()
+        lat, lon = result[0].geography.latlons(flatten=True)
         # Normalise longitudes to [-180, 180) so the area across 0E is contiguous.
         lon = (np.asarray(lon) + 180.0) % 360.0 - 180.0
 
@@ -209,7 +209,7 @@ class TestMirRegridO1280Area:
 
     def test_fewer_points_than_global(self, grib_fieldlist):
         """The cropped area has far fewer points than the global O1280 grid."""
-        npoints = len(regrid(grib_fieldlist, self.GRID, area=self.AREA)[0].values)
+        npoints = len(regrid(grib_fieldlist, self.GRID, area=self.AREA)[0].to_numpy(flatten=True))
 
         # Area covers 80 of 180 degrees latitude and 80 of 360 degrees longitude.
         assert 0.05 * self.GLOBAL_O1280_POINTS < npoints < 0.2 * self.GLOBAL_O1280_POINTS
@@ -219,32 +219,23 @@ class TestMirRegridO1280Area:
         result = regrid(grib_fieldlist, self.GRID, area=self.AREA)
         buffer = io.BytesIO()
         result.to_target("file", buffer)
-        read_back = ekd.from_source("memory", buffer.getvalue())
+        read_back = ekd.from_source("memory", buffer.getvalue()).to_fieldlist()
 
         assert len(read_back) == 1
         original, out = result[0], read_back[0]
         for key in ("gridType", "gridName", "N", "isOctahedral", "numberOfDataPoints", "paramId", "edition"):
             assert out.metadata(key) == original.metadata(key), key
         assert out.metadata("gridName") == self.GRID
-        np.testing.assert_array_equal(out.values, original.values)
-        np.testing.assert_allclose(out.values, BASE_VALUE, atol=ATOL)
+        np.testing.assert_array_equal(out.to_numpy(flatten=True), original.to_numpy(flatten=True))
+        np.testing.assert_allclose(out.to_numpy(flatten=True), BASE_VALUE, atol=ATOL)
 
-    @pytest.mark.xfail(
-        strict=True,
-        # grid_points() silently returns N1280 coordinates; to_numpy() fails to reshape.
-        raises=(AssertionError, ValueError),
-        reason=(
-            "ecCodes gridSpec names cropped octahedral grids 'N1280' instead of 'O1280', so "
-            "earthkit-data (with ECCODES_ECKIT_GEO=1) derives the wrong shape for the field"
-        ),
-    )
     def test_to_numpy(self, grib_fieldlist):
         """The output converts with to_numpy() and has matching coordinates."""
         result = regrid(grib_fieldlist, self.GRID, area=self.AREA)
         out = result[0]
         npoints = out.metadata("numberOfDataPoints")
 
-        lat, lon = out.grid_points()
+        lat, lon = out.geography.latlons(flatten=True)
         assert lat.shape == lon.shape == (npoints,)
 
         array = out.to_numpy()
@@ -252,7 +243,7 @@ class TestMirRegridO1280Area:
         assert array.shape == (npoints,)
         assert np.isfinite(array).all()
         np.testing.assert_allclose(array, BASE_VALUE, atol=ATOL)
-        np.testing.assert_array_equal(array, out.values)
+        np.testing.assert_array_equal(array, out.to_numpy(flatten=True))
 
         stacked = result.to_numpy()
         assert stacked.shape == (1, npoints)

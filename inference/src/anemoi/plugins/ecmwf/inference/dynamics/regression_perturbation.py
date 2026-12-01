@@ -14,13 +14,15 @@ from typing import Any
 from typing import Literal
 
 import earthkit.data as ekd
-import earthkit.regrid as ekr
 import numpy as np
 from anemoi.inference.processor import Processor
 from anemoi.transform.constants import R_earth_meter
+from anemoi.transform.fields import new_field_from_numpy
 from scipy.stats import linregress
 
 from ._operate_on_fields import apply_function_to_fields
+from ._operate_on_fields import field_value
+from ._regrid import regrid_array
 from .modify_value import METHOD_FUNCTIONS
 
 LOG = logging.getLogger(__name__)
@@ -87,7 +89,7 @@ class RegressionPerturbationPlugin(Processor):
     The perturbation is computed on the data source grid (``data_grid``). By
     default (``grid`` unset) it is applied as is, so the input fields must
     already be on ``data_grid``. If ``grid`` is given, the perturbation is
-    regridded from ``data_grid`` to ``grid`` via ``earthkit.regrid``. Use
+    regridded from ``data_grid`` to ``grid`` via ``earthkit.geo``. Use
     ``grid: "checkpoint"`` to regrid to the grid of the model checkpoint
     (taken from the checkpoint metadata).
 
@@ -204,8 +206,8 @@ class RegressionPerturbationPlugin(Processor):
         first_pl = [f for f in dates if "_pl" in f]
         if not first_pl:
             raise FileNotFoundError("No pressure-level files found (filename must contain '_pl')")
-        latlon = ekd.from_source("file", first_pl[0]).sel(levtype="pl").to_latlon()
-        lat, lon = latlon["lat"], latlon["lon"]
+        first_fields = ekd.from_source("file", first_pl[0]).to_fieldlist().sel(**{"metadata.levtype": "pl"})
+        lat, lon = first_fields[0].geography.latlons(flatten=True)
         n_gridpoints = lat.shape[0]
 
         # --- base point and localization ---
@@ -234,9 +236,9 @@ class RegressionPerturbationPlugin(Processor):
             if "_pl" not in infile or k_pl >= n_pl:
                 continue
             LOG.debug("Reading PL file %d: %s", k_pl, infile)
-            fields_pl = ekd.from_source("file", infile).sel(levtype="pl")
-            fields_pl = fields_pl.sel(param=self._param_pl, level=self._level_pl)
-            fields_pl = fields_pl.order_by(param=self._param_pl, level=self._level_pl)
+            fields_pl = ekd.from_source("file", infile).to_fieldlist().sel(**{"metadata.levtype": "pl"})
+            fields_pl = fields_pl.sel(**{"parameter.variable": self._param_pl, "vertical.level": self._level_pl})
+            fields_pl = fields_pl.order_by(**{"parameter.variable": self._param_pl, "vertical.level": self._level_pl})
             arr = fields_pl.to_numpy(dtype=np.float32).reshape((nvars_pl, nlevs, -1))
             for v in range(nvars_pl):
                 regdat_pl[v, k_pl, :] = arr[v][:, nonzeros]
@@ -249,9 +251,9 @@ class RegressionPerturbationPlugin(Processor):
             if "_sfc" not in infile or k_sfc >= n_sfc:
                 continue
             LOG.debug("Reading SFC file %d: %s", k_sfc, infile)
-            fields_sfc = ekd.from_source("file", infile).sel(levtype="sfc")
-            fields_sfc = fields_sfc.sel(param=self._param_sfc)
-            fields_sfc = fields_sfc.order_by(param=self._param_sfc)
+            fields_sfc = ekd.from_source("file", infile).to_fieldlist().sel(**{"metadata.levtype": "sfc"})
+            fields_sfc = fields_sfc.sel(**{"parameter.variable": self._param_sfc})
+            fields_sfc = fields_sfc.order_by(**{"parameter.variable": self._param_sfc})
             arr = fields_sfc.to_numpy(dtype=np.float32)
             for v in range(nvars_sfc):
                 regdat_sfc[v, k_sfc, :] = arr[v, nonzeros]
@@ -315,15 +317,14 @@ class RegressionPerturbationPlugin(Processor):
         result: dict[tuple[str, int | None], np.ndarray] = {}
         for key, arr in raw_map.items():
             if need_regrid:
-                arr = ekr.interpolate(arr, {"grid": self._data_grid}, {"grid": target_grid})
+                arr = regrid_array(arr, self._data_grid, target_grid)
             result[key] = arr
         return result
 
     def _apply_perturbation(self, field: ekd.Field) -> ekd.Field:
         """Apply the regression perturbation to a single field."""
-        metadata = dict(field.metadata())
-        short_name = metadata.get("shortName")
-        level = metadata.get("level")
+        short_name = field_value(field, "shortName")
+        level = field_value(field, "level")
 
         key = (short_name, level)
         if key not in self._perturbation_map:
@@ -337,7 +338,7 @@ class RegressionPerturbationPlugin(Processor):
         data = field.to_numpy()
         perturbation = self._perturbation_map[key] * self._rescale
         data = METHOD_FUNCTIONS[self._method](data, perturbation)
-        return ekd.ArrayField(data, field.metadata())  # type: ignore
+        return new_field_from_numpy(data, template=field)
 
     def process(self, state: dict) -> dict:
         """Process the state and apply regression perturbations."""

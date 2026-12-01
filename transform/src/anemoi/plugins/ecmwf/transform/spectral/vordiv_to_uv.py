@@ -22,7 +22,7 @@ LOG = logging.getLogger(__name__)
 
 class VordivToUV(MatchingFieldsFilter):
     MATCHING = MatchingSpec(
-        select="param",
+        select="parameter.variable",
         forward=("vorticity", "divergence"),
         backward=("u_component_of_wind", "v_component_of_wind"),
         vertical=True,

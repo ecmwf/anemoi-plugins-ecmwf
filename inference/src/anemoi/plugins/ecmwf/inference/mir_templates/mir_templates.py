@@ -101,9 +101,10 @@ class MirTemplatesProvider(TemplateProvider):
             )
             return None
 
-        base_template = ekd.from_source("memory", self._base_template_provider.template(variable, lookup))
-        if base_template is None:
+        base_template_bytes = self._base_template_provider.template(variable, lookup)
+        if base_template_bytes is None:
             raise ValueError(f"Base template not found for variable {variable} with lookup {lookup}")
+        base_template = ekd.from_source("memory", base_template_bytes).to_fieldlist()
 
         regrid = None
         if grid is not None:

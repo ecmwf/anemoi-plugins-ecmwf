@@ -67,9 +67,9 @@ class TemplateCase:
         The expected ``numberOfDataPoints``, for cases without a state.
         With a state it always is the size of the state.
     mars_grid : Any
-        The expected ``mars_grid()`` of the template, not checked if None.
+        The expected MARS grid of the template (see ``grid_of`` in ``test_mir.py``), not checked if None.
     mars_area : Any
-        The expected ``mars_area()`` of the template, not checked if None.
+        The expected ``geography.area()`` of the template, not checked if None.
     coordinates : bool
         Whether the template coordinates must be those of the state.
     exception : type[Exception] | None
@@ -113,9 +113,9 @@ def flat_coordinates(state: State) -> tuple[np.ndarray, np.ndarray]:
 def assert_coordinates(template, state: State) -> None:
     """The template points are the state points, in order (longitudes modulo 360)."""
     latitudes, longitudes = flat_coordinates(state)
-    latlon = template.to_latlon(flatten=True)
-    np.testing.assert_allclose(latlon["lat"], latitudes, atol=1e-4, rtol=0)
-    np.testing.assert_allclose(np.mod(latlon["lon"], 360.0), np.mod(longitudes, 360.0), atol=1e-4, rtol=0)
+    template_latitudes, template_longitudes = template.geography.latlons(flatten=True)
+    np.testing.assert_allclose(template_latitudes, latitudes, atol=1e-4, rtol=0)
+    np.testing.assert_allclose(np.mod(template_longitudes, 360.0), np.mod(longitudes, 360.0), atol=1e-4, rtol=0)
 
 
 def state_uid(state: State) -> str:

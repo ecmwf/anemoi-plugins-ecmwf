@@ -120,7 +120,7 @@ class mir(CalculationBackend):
             output_buffer.seek(0)
 
             # Decode output u/v fields
-            result = ekd.from_source("memory", output_buffer.getvalue())
+            result = ekd.from_source("memory", output_buffer.getvalue()).to_fieldlist()
 
             # Result is u/v pairs: u[0], v[0], u[1], v[1], ...
             nfields = vor.shape[0]
@@ -189,7 +189,7 @@ class mir(CalculationBackend):
 
         # Decode output gridpoint fields
         output_bytes = output_buffer.getvalue()
-        result = ekd.from_source("memory", output_bytes)
+        result = ekd.from_source("memory", output_bytes).to_fieldlist()
 
         gridpoint = np.vstack([f.to_numpy(flatten=True, dtype=np.float32) for f in result])
 

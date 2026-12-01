@@ -26,7 +26,7 @@ class TestFieldsToNumpyParallel:
 
     def test_empty_fieldlist(self):
         """Empty fieldlist returns empty array."""
-        empty = ekd.from_source("memory", b"")
+        empty = ekd.create_fieldlist()
         result = fields_to_numpy_parallel(empty)
         assert result.shape == (0, 0)
 
