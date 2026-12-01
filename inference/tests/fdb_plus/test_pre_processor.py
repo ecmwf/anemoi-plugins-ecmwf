@@ -23,7 +23,9 @@ Contract checked here, for ``process``:
 * every other spectral field is transformed to the target grid;
 * every non-spectral field is regridded to the target grid;
 * the output is ordered ``[u/v..., other spectral..., gridpoint...]``, each group keeping the input order;
-* ``state["latitudes"]`` and ``state["longitudes"]`` are flat arrays of the target grid.
+* ``state["latitudes"]`` and ``state["longitudes"]`` are flat arrays of the target grid, also without
+  gridpoint input;
+* input without any field raises ``ValueError``.
 """
 
 import earthkit.data as ekd
@@ -392,6 +394,57 @@ class TestCoordinates:
 
         assert input_lats.shape == (N_N32,)
         assert result["latitudes"].shape == (N_O32,)
+
+
+# ---- (e) spectral-only and empty input ----
+
+
+class TestSpectralOnly:
+    @pytest.fixture
+    def spectral_fields(self):
+        return ekd.create_fieldlist(
+            [random_spectral("vo", seed=1), constant_spectral("t", 280.0), random_spectral("d", seed=2)]
+        )
+
+    def test_fields_are_converted(self, processor, spy_forward, spectral_fields):
+        result = processor.process({"fields": spectral_fields})
+
+        assert params(result["fields"]) == ["u", "v", "t"]
+        for field in result["fields"]:
+            assert values(field).shape == (N_O32,)
+        np.testing.assert_allclose(values(result["fields"][2]), 280.0, rtol=1e-5)
+        assert len(spy_forward["regrid"].call_args.args[0]) == 0
+
+    def test_coordinates_are_the_target_grid_coordinates(self, processor, spectral_fields):
+        result = processor.process({"fields": spectral_fields})
+        expected_lats, expected_lons = expected_o32_coordinates()
+
+        for key in ("latitudes", "longitudes"):
+            assert result[key].ndim == 1
+            for field in result["fields"]:
+                assert result[key].shape == values(field).shape
+        np.testing.assert_allclose(result["latitudes"], expected_lats, atol=1e-3)
+        np.testing.assert_allclose(result["longitudes"], expected_lons, atol=1e-3)
+
+    def test_coordinates_are_not_shared_between_calls(self, processor, spectral_fields):
+        first = processor.process({"fields": spectral_fields})
+        first["latitudes"][:] = 0.0
+
+        second = processor.process({"fields": spectral_fields})
+
+        assert np.abs(second["latitudes"]).max() > 80.0
+
+    def test_coordinates_match_the_mixed_input_ones(self, processor, mixed_fields):
+        mixed = processor.process({"fields": interleaved(mixed_fields)})
+        spectral = processor.process({"fields": ekd.create_fieldlist([mixed_fields[n] for n in ("vo", "t", "d")])})
+
+        np.testing.assert_allclose(spectral["latitudes"], mixed["latitudes"], atol=1e-3)
+        np.testing.assert_allclose(spectral["longitudes"], mixed["longitudes"], atol=1e-3)
+
+
+def test_empty_input_raises_a_clear_error(processor):
+    with pytest.raises(ValueError, match="no fields"):
+        processor.process({"fields": ekd.create_fieldlist([])})
 
 
 # ---- data request ----

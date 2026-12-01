@@ -49,7 +49,7 @@ optional-dependencies.dynamics = [
   "scipy",
   "torch",
 ]
-optional-dependencies.fdbplus = [ "anemoi-plugins-ecmwf-transform[mir]" ]
+optional-dependencies.fdbplus = [ "anemoi-plugins-ecmwf-transform[mir]", "earthkit-geo>=1" ]
 optional-dependencies.mir = [ "anemoi-plugins-ecmwf-transform[mir]" ]
 optional-dependencies.multio = [ "pymultio[all]>=2.12.0.33" ]
 optional-dependencies.opendata = [

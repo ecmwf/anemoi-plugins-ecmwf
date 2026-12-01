@@ -11,14 +11,17 @@
 import logging
 import time
 from contextlib import contextmanager
+from functools import lru_cache
 from typing import Any
 
 import earthkit.data as ekd
+import numpy as np
 from anemoi.inference.context import Context
 from anemoi.inference.metadata import Metadata
 from anemoi.inference.processor import Processor
 from anemoi.inference.types import DataRequest
 from anemoi.inference.types import State
+from earthkit.geo.grids import Grid
 
 from anemoi.plugins.ecmwf.transform.regrid import MIRRegrid
 from anemoi.plugins.ecmwf.transform.spectral import ShToGg
@@ -33,6 +36,15 @@ def profile(name: str):
     yield
     end = time.time()
     LOG.info(f"{name} took {end - start:.3f} seconds")
+
+
+@lru_cache(maxsize=8)
+def _grid_latlons(grid: str) -> tuple[np.ndarray, np.ndarray]:
+    """Flat latitudes and longitudes (degrees) of a named grid, in the point order of the grid."""
+    latitudes, longitudes = Grid(grid.upper()).to_latlons()
+    latitudes = np.asarray(latitudes, dtype=np.float64)
+    longitudes = np.asarray(longitudes, dtype=np.float64)
+    return latitudes, longitudes
 
 
 class FDBPlusPreProcessor(Processor):
@@ -55,6 +67,9 @@ class FDBPlusPreProcessor(Processor):
 
     def process(self, state: State) -> Any:
         fields = state["fields"]
+
+        if len(fields) == 0:
+            raise ValueError("FDBPlusPreProcessor received no fields to process")
 
         with profile("Partitioning fields"):
             vor_div = []
@@ -94,7 +109,14 @@ class FDBPlusPreProcessor(Processor):
         # combine u/v, spectral scalar and regridded remaining fields
         combined_fields = ekd.create_fieldlist([*u_v_fields, *spectral_gg_fields, *regridded_remaining_fields])
         state["fields"] = combined_fields
-        latitudes, longitudes = next(iter(regridded_remaining_fields)).geography.latlons(flatten=True)
+
+        if len(regridded_remaining_fields) > 0:
+            latitudes, longitudes = next(iter(regridded_remaining_fields)).geography.latlons(flatten=True)
+        else:
+            # Spectral-only input: the transformed fields carry no geography, so the coordinates
+            # of the target grid are computed directly.
+            # Copies, as the cached arrays are shared between calls.
+            latitudes, longitudes = (a.copy() for a in _grid_latlons(self.target_grid))
         state["latitudes"] = latitudes
         state["longitudes"] = longitudes
 
