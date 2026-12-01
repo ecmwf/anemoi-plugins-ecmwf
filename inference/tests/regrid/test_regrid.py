@@ -170,8 +170,7 @@ class TestRegridPreprocessor:
     def _make_mock_regridded(self):
         """Create a mock regridded fieldlist with proper iteration support."""
         mock_field = MagicMock()
-        mock_field.metadata.return_value.geography.latitudes.return_value = [1.0, 2.0]
-        mock_field.metadata.return_value.geography.longitudes.return_value = [3.0, 4.0]
+        mock_field.geography.latlons.return_value = ([1.0, 2.0], [3.0, 4.0])
         mock_regridded = MagicMock()
         mock_regridded.__iter__ = MagicMock(side_effect=lambda: iter([mock_field]))
         return mock_regridded
@@ -215,7 +214,7 @@ def surface_field():
     from anemoi.plugins.ecmwf.inference.mir_templates import MirTemplatesProvider
 
     base = MirTemplatesProvider(MagicMock())._base_template_provider.template("2t", {"levtype": "sfc"})
-    return ekd.from_source("memory", base)
+    return ekd.from_source("memory", base).to_fieldlist()
 
 
 @pytest.mark.parametrize(

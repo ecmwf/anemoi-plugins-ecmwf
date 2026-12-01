@@ -19,6 +19,7 @@ from typing import cast
 from unittest.mock import MagicMock
 
 import earthkit.data as ekd
+import eccodes
 import numpy as np
 import pytest
 from anemoi.inference.context import Context
@@ -177,7 +178,7 @@ class TestRegressionPerturbationRegrid:
     @pytest.fixture
     def interpolate(self, mocker):
         mock = mocker.patch(
-            "anemoi.plugins.ecmwf.inference.dynamics.regression_perturbation.ekr.interpolate",
+            "anemoi.plugins.ecmwf.inference.dynamics.regression_perturbation.regrid_array",
             side_effect=lambda arr, src, dst: arr * 2.0,
         )
         return mock
@@ -198,8 +199,8 @@ class TestRegressionPerturbationRegrid:
         result = plugin._perturbation_map
         assert interpolate.call_count == len(self.RAW)
         for call in interpolate.call_args_list:
-            assert call.args[1] == {"grid": "N320"}
-            assert call.args[2] == {"grid": "O48"}
+            assert call.args[1] == "N320"
+            assert call.args[2] == "O48"
         np.testing.assert_array_equal(result[("z", 500)], self.RAW[("z", 500)] * 2.0)
 
     def test_checkpoint_grid_regrids_to_metadata_grid(self, mocker, interpolate):
@@ -207,12 +208,18 @@ class TestRegressionPerturbationRegrid:
         plugin._perturbation_map
         assert interpolate.call_count == len(self.RAW)
         for call in interpolate.call_args_list:
-            assert call.args[2] == {"grid": "O96"}
+            assert call.args[2] == "O96"
 
     def test_grid_equal_to_data_grid_does_not_regrid(self, mocker, interpolate):
         plugin = self._plugin(mocker, data_grid="N320", grid="N320")
         plugin._perturbation_map
         interpolate.assert_not_called()
+
+
+def _make_field(values, param, level=None) -> ekd.Field:
+    """A field with a parameter and, for pressure level fields, a level."""
+    vertical = {"level": level, "level_type": "pressure"} if level is not None else None
+    return ekd.Field.from_components(values=values, parameter={"variable": param}, vertical=vertical)
 
 
 class TestRegressionPerturbationApply:
@@ -238,7 +245,7 @@ class TestRegressionPerturbationApply:
     def test_apply_perturbation_add(self, plugin_with_map):
         plugin, n = plugin_with_map
         data = np.full(n, 1000.0)
-        field = ekd.ArrayField(data, {"shortName": "z", "level": 500})
+        field = _make_field(data, "z", 500)
         result = plugin._apply_perturbation(field)
         expected = 1000.0 + 10.0 * plugin._rescale
         np.testing.assert_allclose(result.to_numpy(), expected)
@@ -246,7 +253,7 @@ class TestRegressionPerturbationApply:
     def test_apply_perturbation_surface(self, plugin_with_map):
         plugin, n = plugin_with_map
         data = np.full(n, 500.0)
-        field = ekd.ArrayField(data, {"shortName": "msl"})
+        field = _make_field(data, "msl")
         result = plugin._apply_perturbation(field)
         expected = 500.0 + 100.0 * plugin._rescale
         np.testing.assert_allclose(result.to_numpy(), expected)
@@ -254,7 +261,7 @@ class TestRegressionPerturbationApply:
     def test_apply_perturbation_unmatched_field_unchanged(self, plugin_with_map):
         plugin, n = plugin_with_map
         data = np.full(n, 42.0)
-        field = ekd.ArrayField(data, {"shortName": "unknown_param", "level": 999})
+        field = _make_field(data, "unknown_param", 999)
         result = plugin._apply_perturbation(field)
         np.testing.assert_array_equal(result.to_numpy(), 42.0)
 
@@ -265,7 +272,7 @@ class TestRegressionPerturbationApply:
             ("z", 500): np.ones(n, dtype=np.float64) * 2.0,
         }
         data = np.full(n, 100.0)
-        field = ekd.ArrayField(data, {"shortName": "z", "level": 500})
+        field = _make_field(data, "z", 500)
         result = plugin._apply_perturbation(field)
         # 100 + 2*5 = 110
         np.testing.assert_allclose(result.to_numpy(), 110.0)
@@ -306,3 +313,96 @@ class TestRegressionGlobFiles:
         )
         with pytest.raises(FileNotFoundError, match="No data files found"):
             plugin._glob_data_files()
+
+
+N_POINTS = 6114  # smallest valid reduced Gaussian grid (N32), from the eccodes sample
+
+
+def _write_grib(path, fields) -> None:
+    """Write GRIB fields from ``(shortName, level or None, values)`` tuples (``None``: mean sea level)."""
+    with open(str(path), "wb") as f:
+        for param, level, values in fields:
+            handle = eccodes.codes_grib_new_from_samples("reduced_gg_pl_32_grib2")
+            eccodes.codes_set(handle, "date", 20200101)
+            # Set typeOfLevel before shortName, otherwise the parameter is re-resolved for the old level type
+            if level is None:
+                eccodes.codes_set(handle, "typeOfLevel", "meanSea")
+            else:
+                eccodes.codes_set(handle, "typeOfLevel", "isobaricInhPa")
+                eccodes.codes_set(handle, "level", level)
+            eccodes.codes_set(handle, "shortName", param)
+            eccodes.codes_set_values(handle, values.astype(np.float64))
+            eccodes.codes_write(handle, f)
+            eccodes.codes_release(handle)
+
+
+class TestRegressionPerturbationGrib:
+    """Test the reading of GRIB data and the application to GRIB fields with synthetic files."""
+
+    def test_compute_regression(self, tmp_path):
+        rng = np.random.default_rng(0)
+        for day in ("15", "16", "17"):
+            _write_grib(
+                tmp_path / f"202007{day}_pl_n32.grib",
+                [("t", lev, rng.normal(size=N_POINTS)) for lev in (850, 500)],
+            )
+            _write_grib(tmp_path / f"202007{day}_sfc_n32.grib", [("msl", None, rng.normal(size=N_POINTS))])
+
+        plugin = _make_regression_plugin(
+            MagicMock(),
+            data_path=str(tmp_path) + "/",
+            file_glob_suffix="_n32.grib",
+            param_pl=["t"],
+            level_pl=[500, 850],
+            param_sfc=["msl"],
+            xlev=0,
+            locrad=800.0,
+        )
+        perturbations = plugin._compute_regression()
+
+        assert set(perturbations) == {("t", 500), ("t", 850), ("msl", None)}
+        for perturbation in perturbations.values():
+            assert perturbation.shape == (N_POINTS,)
+            assert np.isfinite(perturbation).all()
+            # localised around the base point
+            assert 0 < np.count_nonzero(perturbation) < N_POINTS / 10
+
+    def test_apply_perturbation_to_grib_fields(self, tmp_path):
+        plugin = _make_regression_plugin(MagicMock())
+        plugin.__dict__["_perturbation_map"] = {
+            ("t", 500): np.full(N_POINTS, 10.0),
+            ("msl", None): np.full(N_POINTS, 100.0),
+        }
+        values = np.full(N_POINTS, 1000.0)
+        path = tmp_path / "fields.grib"
+        _write_grib(path, [("t", 500, values), ("t", 850, values), ("msl", None, values)])
+        t500, t850, msl = ekd.from_source("file", str(path)).to_fieldlist()
+
+        result = plugin._apply_perturbation(t500)
+        np.testing.assert_allclose(result.to_numpy(), 1010.0, rtol=1e-6)
+        # the GRIB metadata is kept
+        assert result.metadata("shortName") == "t"
+        assert result.metadata("level") == 500
+
+        np.testing.assert_allclose(plugin._apply_perturbation(msl).to_numpy(), 1100.0, rtol=1e-6)
+        # no perturbation for this level
+        np.testing.assert_allclose(plugin._apply_perturbation(t850).to_numpy(), 1000.0, rtol=1e-6)
+
+    def test_process_filters_grib_fields(self, tmp_path):
+        plugin = _make_regression_plugin(MagicMock(), param_pl=["t"], level_pl=[500], param_sfc=["msl"])
+        plugin.__dict__["_perturbation_map"] = {
+            ("t", 500): np.full(N_POINTS, 10.0),
+            ("msl", None): np.full(N_POINTS, 5.0),
+        }
+        values = np.zeros(N_POINTS)
+        path = tmp_path / "fields.grib"
+        _write_grib(path, [("t", 500, values), ("t", 850, values), ("msl", None, values), ("u", 500, values)])
+        fields = ekd.from_source("file", str(path)).to_fieldlist()
+
+        state = plugin.process({"fields": fields})
+
+        means = {(f.metadata("shortName"), f.metadata("level")): f.to_numpy().mean() for f in state["fields"]}
+        assert means[("t", 500)] == pytest.approx(10.0, rel=1e-6)
+        assert means[("msl", 0)] == pytest.approx(5.0, rel=1e-6)
+        assert means[("t", 850)] == 0.0
+        assert means[("u", 500)] == 0.0

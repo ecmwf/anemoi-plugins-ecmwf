@@ -12,6 +12,8 @@ from unittest.mock import MagicMock
 from unittest.mock import patch
 
 import earthkit.data as ekd
+import eccodes
+from anemoi.inference.fields import get_metadata_dict
 
 from anemoi.plugins.ecmwf.inference.opendata.opendata import INVERSE_MAPPINGS
 from anemoi.plugins.ecmwf.inference.opendata.opendata import MAPPINGS
@@ -139,113 +141,100 @@ def test_expand_request_preserves_original():
     assert original_request == request_copy
 
 
+def _grib_field(short_name: str, level: int | None = None) -> ekd.Field:
+    """Build a GRIB field with the given shortName, as a soil level field when a level is given."""
+    handle = eccodes.codes_grib_new_from_samples("regular_ll_sfc_grib2")
+    try:
+        eccodes.codes_set(handle, "shortName", short_name)
+        if level is not None:
+            eccodes.codes_set(handle, "typeOfFirstFixedSurface", 106)
+            eccodes.codes_set(handle, "scaleFactorOfFirstFixedSurface", 0)
+            eccodes.codes_set(handle, "scaledValueOfFirstFixedSurface", level)
+            eccodes.codes_set(handle, "typeOfSecondFixedSurface", 106)
+            eccodes.codes_set(handle, "scaleFactorOfSecondFixedSurface", 0)
+            eccodes.codes_set(handle, "scaledValueOfSecondFixedSurface", level + 1)
+        message = eccodes.codes_get_message(handle)
+    finally:
+        eccodes.codes_release(handle)
+    return ekd.from_source("memory", message).to_fieldlist()[0]
+
+
 @patch("anemoi.plugins.ecmwf.inference.opendata.opendata.shortname_to_paramid")
 def test_rename_params_stl(mock_shortname_to_paramid):
     """Test renaming soil temperature data."""
-    # Setup
-    mock_shortname_to_paramid.return_value = 139  # Example paramId for stl1
+    mock_shortname_to_paramid.return_value = 139  # paramId for stl1
 
-    # Create mock field with metadata
-    mock_metadata_dict = {"param": "sot", "levelist": "1"}
-    mock_namespace_result = MagicMock()
-    mock_namespace_result.__iter__ = lambda self: iter(mock_metadata_dict.items())
+    result = _rename_params([_grib_field("sot", 1)])
 
-    mock_metadata = MagicMock()
-    mock_metadata.as_namespace.return_value = mock_metadata_dict
-    mock_override_result = MagicMock()
-    mock_metadata.override.return_value = mock_override_result
-
-    mock_field = MagicMock()
-    mock_field.metadata.return_value = mock_metadata
-
-    mock_fieldlist = [mock_field]
-
-    # Execute
-    _ = _rename_params(mock_fieldlist)
-
-    # Verify
     mock_shortname_to_paramid.assert_called_once_with("stl1")
-    mock_metadata.override.assert_called_once_with(paramId=139)
+    assert len(result) == 1
+    assert result[0].metadata("paramId") == 139
+    assert result[0].metadata("shortName") == "stl1"
+    assert result[0].get("parameter.variable") == "stl1"
 
 
 @patch("anemoi.plugins.ecmwf.inference.opendata.opendata.shortname_to_paramid")
 def test_rename_params_swvl(mock_shortname_to_paramid):
     """Test renaming soil moisture data."""
-    # Setup
-    mock_shortname_to_paramid.return_value = 39  # Example paramId for swvl1
+    mock_shortname_to_paramid.return_value = 39  # paramId for swvl1
 
-    mock_metadata = MagicMock()
-    mock_metadata.as_namespace.return_value = {"param": "vsw", "levelist": "1"}
-    mock_override_result = MagicMock()
-    mock_metadata.override.return_value = mock_override_result
+    result = _rename_params([_grib_field("vsw", 1)])
 
-    mock_field = MagicMock()
-    mock_field.metadata.return_value = mock_metadata
-
-    mock_fieldlist = [mock_field]
-
-    # Execute
-    _ = _rename_params(mock_fieldlist)
-
-    # Verify
     mock_shortname_to_paramid.assert_called_once_with("swvl1")
+    assert result[0].metadata("paramId") == 39
+    assert result[0].metadata("shortName") == "swvl1"
 
 
 @patch("anemoi.plugins.ecmwf.inference.opendata.opendata.shortname_to_paramid")
 def test_rename_params_multiple_fields(mock_shortname_to_paramid):
     """Test renaming multiple soil fields."""
-    # Setup
     mock_shortname_to_paramid.side_effect = [
         139,
         170,
         39,
     ]  # paramIds for stl1, stl2, swvl1
 
-    # Field 1: sot level 1
-    mock_metadata1 = MagicMock()
-    mock_metadata1.as_namespace.return_value = {"param": "sot", "levelist": "1"}
-    mock_metadata1.override.return_value = MagicMock()
-    mock_field1 = MagicMock()
-    mock_field1.metadata.return_value = mock_metadata1
+    # sot level 1, sot level 2, vsw level 1
+    result = _rename_params([_grib_field("sot", 1), _grib_field("sot", 2), _grib_field("vsw", 1)])
 
-    # Field 2: sot level 2
-    mock_metadata2 = MagicMock()
-    mock_metadata2.as_namespace.return_value = {"param": "sot", "levelist": "2"}
-    mock_metadata2.override.return_value = MagicMock()
-    mock_field2 = MagicMock()
-    mock_field2.metadata.return_value = mock_metadata2
-
-    # Field 3: vsw level 1
-    mock_metadata3 = MagicMock()
-    mock_metadata3.as_namespace.return_value = {"param": "vsw", "levelist": "1"}
-    mock_metadata3.override.return_value = MagicMock()
-    mock_field3 = MagicMock()
-    mock_field3.metadata.return_value = mock_metadata3
-
-    mock_fieldlist = [mock_field1, mock_field2, mock_field3]
-
-    # Execute
-    _ = _rename_params(mock_fieldlist)
-
-    # Verify
     assert mock_shortname_to_paramid.call_count == 3
     assert mock_shortname_to_paramid.call_args_list[0][0][0] == "stl1"
     assert mock_shortname_to_paramid.call_args_list[1][0][0] == "stl2"
     assert mock_shortname_to_paramid.call_args_list[2][0][0] == "swvl1"
+    assert [f.metadata("shortName") for f in result] == ["stl1", "stl2", "swvl1"]
+
+
+def test_rename_params_keeps_other_fields_and_raw_keys():
+    """Fields without an inverse mapping are left alone, and renamed fields keep their other GRIB keys."""
+    soil = _grib_field("sot", 1)
+    levtype = soil.metadata("levtype")
+    other = _grib_field("2t")
+
+    result = _rename_params([soil, other])
+
+    assert [f.metadata("shortName") for f in result] == ["stl1", "2t"]
+    assert result[0].metadata("levtype") == levtype
+    assert result[0].get("vertical.level") == 1
+
+
+def test_inverse_mapping_matches_lazy_metadata():
+    """`InvertedMapping.matches` only looks up the keys it needs, as `get_metadata_dict` is lazy."""
+    inv = next(i for i in INVERSE_MAPPINGS if i.true_param == "stl1")
+
+    assert inv.matches(get_metadata_dict(_grib_field("sot", 1)))
+    assert not inv.matches(get_metadata_dict(_grib_field("sot", 2)))
+    assert not inv.matches(get_metadata_dict(_grib_field("vsw", 1)))
+    assert not inv.matches({"param": "sot"})  # levelist missing
 
 
 @patch("anemoi.plugins.ecmwf.inference.opendata.opendata._rename_params")
 @patch("anemoi.plugins.ecmwf.inference.opendata.opendata.MIRRegrid")
 @patch("anemoi.plugins.ecmwf.inference.opendata.opendata.ekd.from_source")
-@patch("anemoi.plugins.ecmwf.inference.opendata.opendata.ekd.SimpleFieldList")
-def test_retrieve_with_soil_variables(mock_simple_fieldlist, mock_from_source, mock_regrid_cls, mock_rename_params):
+def test_retrieve_with_soil_variables(mock_from_source, mock_regrid_cls, mock_rename_params):
     """Test retrieve function when soil variables are included."""
     # Setup
-    mock_result_list = MagicMock()
-    mock_simple_fieldlist.return_value = mock_result_list
-
-    mock_fieldlist = MagicMock(spec=ekd.FieldList)
-    mock_from_source.return_value = mock_fieldlist
+    mock_fieldlist = ekd.create_fieldlist()
+    mock_from_source.return_value.to_fieldlist.return_value = mock_fieldlist
     mock_regrid_instance = MagicMock()
     mock_regrid_instance.forward.return_value = mock_fieldlist
     mock_regrid_cls.return_value = mock_regrid_instance
@@ -274,15 +263,11 @@ def test_retrieve_with_soil_variables(mock_simple_fieldlist, mock_from_source, m
 @patch("anemoi.plugins.ecmwf.inference.opendata.opendata._rename_params")
 @patch("anemoi.plugins.ecmwf.inference.opendata.opendata.MIRRegrid")
 @patch("anemoi.plugins.ecmwf.inference.opendata.opendata.ekd.from_source")
-@patch("anemoi.plugins.ecmwf.inference.opendata.opendata.ekd.SimpleFieldList")
-def test_retrieve_only_soil_variables(mock_simple_fieldlist, mock_from_source, mock_regrid_cls, mock_rename_params):
+def test_retrieve_only_soil_variables(mock_from_source, mock_regrid_cls, mock_rename_params):
     """Test retrieve function with only soil variables."""
     # Setup
-    mock_result_list = MagicMock()
-    mock_simple_fieldlist.return_value = mock_result_list
-
-    mock_fieldlist = MagicMock(spec=ekd.FieldList)
-    mock_from_source.return_value = mock_fieldlist
+    mock_fieldlist = ekd.create_fieldlist()
+    mock_from_source.return_value.to_fieldlist.return_value = mock_fieldlist
     mock_regrid_instance = MagicMock()
     mock_regrid_instance.forward.return_value = mock_fieldlist
     mock_regrid_cls.return_value = mock_regrid_instance
@@ -313,15 +298,11 @@ def test_retrieve_only_soil_variables(mock_simple_fieldlist, mock_from_source, m
 @patch("anemoi.plugins.ecmwf.inference.opendata.opendata._rename_params")
 @patch("anemoi.plugins.ecmwf.inference.opendata.opendata.MIRRegrid")
 @patch("anemoi.plugins.ecmwf.inference.opendata.opendata.ekd.from_source")
-@patch("anemoi.plugins.ecmwf.inference.opendata.opendata.ekd.SimpleFieldList")
-def test_retrieve_no_soil_variables(mock_simple_fieldlist, mock_from_source, mock_regrid_cls, mock_rename_params):
+def test_retrieve_no_soil_variables(mock_from_source, mock_regrid_cls, mock_rename_params):
     """Test retrieve function without soil variables."""
     # Setup
-    mock_result_list = MagicMock()
-    mock_simple_fieldlist.return_value = mock_result_list
-
-    mock_regular_fieldlist = MagicMock(spec=ekd.FieldList)
-    mock_from_source.return_value = mock_regular_fieldlist
+    mock_regular_fieldlist = ekd.create_fieldlist()
+    mock_from_source.return_value.to_fieldlist.return_value = mock_regular_fieldlist
     mock_regrid_instance = MagicMock()
     mock_regrid_instance.forward.return_value = mock_regular_fieldlist
     mock_regrid_cls.return_value = mock_regrid_instance
@@ -345,6 +326,9 @@ def test_retrieve_no_soil_variables(mock_simple_fieldlist, mock_from_source, moc
     call_args = mock_from_source.call_args[0]
     request_arg = call_args[1]
     assert request_arg["param"] == ["2t", "msl", "10u"]
+
+    # The regridder receives the fieldlist built from the source
+    mock_regrid_instance.forward.assert_called_once_with(mock_regular_fieldlist)
 
     # Verify rename_params was still called
     mock_rename_params.assert_called_once()

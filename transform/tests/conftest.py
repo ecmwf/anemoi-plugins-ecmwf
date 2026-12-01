@@ -100,7 +100,7 @@ def make_grib_fieldlist(
     finally:
         eccodes.codes_release(sample_id)
 
-    return ekd.from_source("memory", b"".join(messages))
+    return ekd.from_source("memory", b"".join(messages)).to_fieldlist()
 
 
 @pytest.fixture

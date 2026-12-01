@@ -31,6 +31,16 @@ from anemoi.plugins.ecmwf.inference.mir_templates import MirTemplatesProvider
 STRUCTURED_GRID_TYPES = ("reduced_gg", "regular_ll")
 
 
+def grid_of(template: Any) -> Any:
+    """The MARS grid of a template: the increments in degrees of a regular grid, the name of a Gaussian grid.
+
+    The grid specification of the geography does not give the increments of a single point grid.
+    """
+    if template.geography.grid_type() == "regular_ll":
+        return [template.metadata("iDirectionIncrementInDegrees"), template.metadata("jDirectionIncrementInDegrees")]
+    return template.geography.grid_spec()["grid"]
+
+
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
 def test_template(provider: MirTemplatesProvider, case: TemplateCase):
     lookup = lookup_of(case)
@@ -57,9 +67,9 @@ def test_template(provider: MirTemplatesProvider, case: TemplateCase):
     elif case.npoints is not None:
         assert template.metadata("numberOfDataPoints") == case.npoints
     if case.mars_grid is not None:
-        assert template.metadata().geography.mars_grid() == case.mars_grid
+        assert grid_of(template) == case.mars_grid
     if case.mars_area is not None:
-        assert template.metadata().geography.mars_area() == case.mars_area
+        assert list(template.geography.area()) == pytest.approx(case.mars_area)
 
     if state is not None and case.coordinates:
         assert_coordinates(template, state)
@@ -67,7 +77,7 @@ def test_template(provider: MirTemplatesProvider, case: TemplateCase):
         assert_unstructured(template, state)
     if case.grid_type in STRUCTURED_GRID_TYPES:
         # A structured grid is not tied to a set of points
-        assert template.metadata("uuidOfHGrid", default=None) in (None, NULL_UID)
+        assert template.get("metadata.uuidOfHGrid", default=None) in (None, NULL_UID)
 
 
 @pytest.mark.parametrize("grid", [None, {"latitudes": [1.0], "longitudes": [1.0]}, 1.0])

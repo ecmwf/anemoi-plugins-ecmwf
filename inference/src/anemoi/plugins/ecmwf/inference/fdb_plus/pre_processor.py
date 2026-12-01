@@ -62,9 +62,10 @@ class FDBPlusPreProcessor(Processor):
             gridpoint = []
 
             for f in fields:
-                grid_type = f.metadata("gridType")
+                # Spectral fields have no geography, so the GRIB key is read
+                grid_type = f.get("metadata.gridType")
                 if grid_type == "sh":
-                    param = f.metadata("param")
+                    param = f.get("parameter.variable")
                     if param in ("vo", "d"):
                         vor_div.append(f)
                     else:
@@ -73,9 +74,9 @@ class FDBPlusPreProcessor(Processor):
                     gridpoint.append(f)
 
             # Convert lists to FieldLists for downstream processors
-            vor_div_fields = ekd.FieldList.from_fields(vor_div)
-            spectral_fields = ekd.FieldList.from_fields(spectral_scalar)
-            remaining_fields = ekd.FieldList.from_fields(gridpoint)
+            vor_div_fields = ekd.create_fieldlist(vor_div)
+            spectral_fields = ekd.create_fieldlist(spectral_scalar)
+            remaining_fields = ekd.create_fieldlist(gridpoint)
 
         # Convert vorticity/divergence to u/v fields on target grid directly
         with profile("Vordiv to UV conversion"):
@@ -91,10 +92,11 @@ class FDBPlusPreProcessor(Processor):
             regridded_remaining_fields = self.regrid_processor.forward(remaining_fields)
 
         # combine u/v, spectral scalar and regridded remaining fields
-        combined_fields = u_v_fields + spectral_gg_fields + regridded_remaining_fields
+        combined_fields = ekd.create_fieldlist([*u_v_fields, *spectral_gg_fields, *regridded_remaining_fields])
         state["fields"] = combined_fields
-        state["latitudes"] = next(iter(regridded_remaining_fields)).metadata().geography.latitudes()
-        state["longitudes"] = next(iter(regridded_remaining_fields)).metadata().geography.longitudes()
+        latitudes, longitudes = next(iter(regridded_remaining_fields)).geography.latlons(flatten=True)
+        state["latitudes"] = latitudes
+        state["longitudes"] = longitudes
 
         return state
 

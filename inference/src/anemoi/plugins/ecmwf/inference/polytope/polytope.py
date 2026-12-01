@@ -52,6 +52,7 @@ def retrieve(
         The retrieved data.
     """
     import earthkit.data as ekd
+    from earthkit.data import concat
 
     def _(r: DataRequest) -> str:
         mars = r.copy()
@@ -65,7 +66,7 @@ def retrieve(
 
     pproc = postproc(grid, area)
 
-    result = ekd.from_source("empty")
+    result = ekd.from_source("empty").to_fieldlist()
     for r in requests:
         if r.get("class") in ("rd", "ea"):
             r["class"] = "od"
@@ -86,7 +87,7 @@ def retrieve(
         # Temporarily disable debug logging in this context
         logging.disable(logging.DEBUG)  # Due to polytope spamming logs
         try:
-            result += ekd.from_source("polytope", collection, r, stream=False)
+            result = concat(result, ekd.from_source("polytope", collection, r, stream=False).to_fieldlist())
         finally:
             logging.disable(logging.NOTSET)
     return result
