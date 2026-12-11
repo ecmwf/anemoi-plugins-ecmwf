@@ -107,7 +107,8 @@ class RegridPreprocessor(Processor):
             return {"lat": np.asarray(resolved_grid["latitudes"]), "lon": np.asarray(resolved_grid["longitudes"])}
         else:
             # Flattened, as regular lat/lon output would otherwise give 2D coordinates
-            return next(iter(state["fields"])).to_latlon(flatten=True)
+            lat, lon = next(iter(state["fields"])).geography.latlons(flatten=True)
+            return {"lat": lat, "lon": lon}
 
     def process(self, state: State) -> State:  # type: ignore
         """Process the fields by regridding them to the specified grid and area.

@@ -94,7 +94,13 @@ def stubs(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         return b"base"
 
     monkeypatch.setattr(provider_module, "MIRRegrid", RecordingRegrid)
-    monkeypatch.setattr(provider_module, "ekd", SimpleNamespace(from_source=lambda source, data: f"{source}:{data}"))
+    monkeypatch.setattr(
+        provider_module,
+        "ekd",
+        SimpleNamespace(
+            from_source=lambda source, data: SimpleNamespace(to_fieldlist=lambda: f"{source}:{data}"),
+        ),
+    )
     monkeypatch.setattr(MirTemplatesProvider, "_grid_size", staticmethod(grid_size))
     recorded.base_template = base_template
     return recorded
@@ -240,10 +246,8 @@ class TestLookupToRegrid:
 
         assert [variable for variable, _ in stubs.base_lookups] == ["2t"]
 
-    def test_missing_base_template_raises(
-        self, stubbed_provider: MirTemplatesProvider, stubs: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
-    ):
-        monkeypatch.setattr(provider_module, "ekd", SimpleNamespace(from_source=lambda source, data: None))
+    def test_missing_base_template_raises(self, stubbed_provider: MirTemplatesProvider, stubs: SimpleNamespace):
+        stubbed_provider._base_template_provider = SimpleNamespace(template=lambda variable, lookup: None)
 
         with pytest.raises(ValueError, match="Base template not found"):
             stubbed_provider.template("lsm", {"levtype": "sfc", "grid": "O96"})

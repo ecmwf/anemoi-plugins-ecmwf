@@ -385,13 +385,14 @@ class MultioOutputPlugin(Output):
 
     def _copy_initial_state_diagnostics(self, state: State) -> None:
         import earthkit.data as ekd
+        from anemoi.inference.fields import get_metadata_dict
 
-        ds = ekd.from_source("file", self._initial_state_diagnostics_grib)
+        ds = ekd.from_source("file", self._initial_state_diagnostics_grib).to_fieldlist()
         namer = self.metadata.default_namer()
 
         LOG.info(f"Copying step 0 diagnostic fields from {self._initial_state_diagnostics_grib} to output:")
         for field in ds:  # type: ignore
-            name = namer(field, field.metadata())
+            name = namer(field, get_metadata_dict(field))
             if name in state["fields"]:
                 raise ValueError(f"Field {name!r} already exists in the initial state.")
             state["fields"][name] = field.to_numpy()

@@ -10,6 +10,8 @@
 
 import importlib.resources
 import logging
+from collections.abc import Iterable
+from collections.abc import Mapping
 from dataclasses import dataclass
 from string import Formatter
 from typing import Any
@@ -17,11 +19,13 @@ from typing import Any
 import earthkit.data as ekd
 import yaml
 from anemoi.inference.context import Context
+from anemoi.inference.fields import get_metadata_dict
 from anemoi.inference.inputs.mars import MarsInput
 from anemoi.inference.metadata import Metadata
 from anemoi.inference.types import DataRequest
 from anemoi.inference.types import Date
 from anemoi.utils.grib import shortname_to_paramid
+from earthkit.data import concat
 
 from anemoi.plugins.ecmwf.transform.regrid import MIRRegrid
 
@@ -145,13 +149,14 @@ class InvertedMapping:
     expected_pattern: str
     request_attrs: dict
 
-    def matches(self, field_metadata: dict) -> bool:
+    def matches(self, field_metadata: Mapping[str, Any]) -> bool:
         """Check if this mapping applies to the given field metadata.
 
         Parameters
         ----------
-        field_metadata : dict
-            The metadata from the field to check.
+        field_metadata : Mapping[str, Any]
+            The MARS-style metadata from the field to check, see `get_metadata_dict`.
+            It may resolve keys lazily, so only the keys used by the patterns are looked up.
 
         Returns
         -------
@@ -166,11 +171,12 @@ class InvertedMapping:
             return False
 
         # Build expected metadata by applying mapping attributes
-        expected_metadata = field_metadata.copy()
+        expected_keys = [key[1] for key in Formatter().parse(self.expected_pattern) if key[1] is not None]
+        expected_metadata = {key: field_metadata[key] for key in expected_keys if key in field_metadata}
         expected_metadata.update(self.request_attrs)
 
         # Check if patterns match after substitution
-        actual = self.id_pattern.format(**field_metadata)
+        actual = self.id_pattern.format(**{key: field_metadata[key] for key in required_keys})
         expected = self.expected_pattern.format(**expected_metadata)
         return actual == expected
 
@@ -206,28 +212,33 @@ def _build_inverse_mappings() -> list[InvertedMapping]:
 INVERSE_MAPPINGS = _build_inverse_mappings()
 
 
-def _rename_params(fieldlist: ekd.FieldList) -> ekd.FieldList:
+def _rename_params(fieldlist: Iterable[ekd.Field]) -> ekd.FieldList:
     """Rename params to match the expected format.
 
     Parameters
     ----------
-    fieldlist : ekd.FieldList
-        The fieldlist with parameters to rename.
+    fieldlist : Iterable[ekd.Field]
+        The fields with parameters to rename.
 
     Returns
     -------
     ekd.FieldList
-        The fieldlist with renamed parameters.
+        A new fieldlist with renamed parameters.
     """
+    renamed = []
     for field in fieldlist:
-        field_metadata = dict(field.metadata().as_namespace("mars"))
+        field_metadata = get_metadata_dict(field)
 
         for inv in INVERSE_MAPPINGS:
             if inv.matches(field_metadata):
-                field._metadata = field.metadata().override(paramId=shortname_to_paramid(inv.true_param))  # type: ignore
+                # Setting the raw GRIB key keeps the other raw keys (e.g. levtype) available,
+                # unlike setting `parameter.variable`, which would drop the GRIB metadata.
+                field = field.set({"metadata.paramId": shortname_to_paramid(inv.true_param)})
                 break
 
-    return fieldlist
+        renamed.append(field)
+
+    return ekd.create_fieldlist(renamed)
 
 
 def retrieve(
@@ -272,7 +283,7 @@ def retrieve(
 
         return ",".join(f"{k}={v}" for k, v in mars.items())
 
-    result = ekd.SimpleFieldList()
+    result = ekd.create_fieldlist()
     expanded_requests = [req for r in requests for req in _expand_request(r)]
     regridder = MIRRegrid(grid=grid, area=area)
 
@@ -285,9 +296,10 @@ def retrieve(
             r = patch(r)
 
         LOG.debug("%s", _(r))
-        result += regridder.forward(ekd.from_source("ecmwf-open-data", r, source=source))  # type: ignore
+        data = ekd.from_source("ecmwf-open-data", r, source=source).to_fieldlist()
+        result = concat(result, regridder.forward(data))
 
-    return _rename_params(result)  # type: ignore
+    return _rename_params(result)
 
 
 class OpenDataInputPlugin(MarsInput):

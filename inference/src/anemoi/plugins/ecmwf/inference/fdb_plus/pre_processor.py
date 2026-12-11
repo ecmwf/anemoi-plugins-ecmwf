@@ -11,14 +11,17 @@
 import logging
 import time
 from contextlib import contextmanager
+from functools import lru_cache
 from typing import Any
 
 import earthkit.data as ekd
+import numpy as np
 from anemoi.inference.context import Context
 from anemoi.inference.metadata import Metadata
 from anemoi.inference.processor import Processor
 from anemoi.inference.types import DataRequest
 from anemoi.inference.types import State
+from earthkit.geo.grids import Grid
 
 from anemoi.plugins.ecmwf.transform.regrid import MIRRegrid
 from anemoi.plugins.ecmwf.transform.spectral import ShToGg
@@ -33,6 +36,15 @@ def profile(name: str):
     yield
     end = time.time()
     LOG.info(f"{name} took {end - start:.3f} seconds")
+
+
+@lru_cache(maxsize=8)
+def _grid_latlons(grid: str) -> tuple[np.ndarray, np.ndarray]:
+    """Flat latitudes and longitudes (degrees) of a named grid, in the point order of the grid."""
+    latitudes, longitudes = Grid(grid.upper()).to_latlons()
+    latitudes = np.asarray(latitudes, dtype=np.float64)
+    longitudes = np.asarray(longitudes, dtype=np.float64)
+    return latitudes, longitudes
 
 
 class FDBPlusPreProcessor(Processor):
@@ -56,15 +68,19 @@ class FDBPlusPreProcessor(Processor):
     def process(self, state: State) -> Any:
         fields = state["fields"]
 
+        if len(fields) == 0:
+            raise ValueError("FDBPlusPreProcessor received no fields to process")
+
         with profile("Partitioning fields"):
             vor_div = []
             spectral_scalar = []
             gridpoint = []
 
             for f in fields:
-                grid_type = f.metadata("gridType")
+                # Spectral fields have no geography, so the GRIB key is read
+                grid_type = f.get("metadata.gridType")
                 if grid_type == "sh":
-                    param = f.metadata("param")
+                    param = f.get("parameter.variable")
                     if param in ("vo", "d"):
                         vor_div.append(f)
                     else:
@@ -73,9 +89,9 @@ class FDBPlusPreProcessor(Processor):
                     gridpoint.append(f)
 
             # Convert lists to FieldLists for downstream processors
-            vor_div_fields = ekd.FieldList.from_fields(vor_div)
-            spectral_fields = ekd.FieldList.from_fields(spectral_scalar)
-            remaining_fields = ekd.FieldList.from_fields(gridpoint)
+            vor_div_fields = ekd.create_fieldlist(vor_div)
+            spectral_fields = ekd.create_fieldlist(spectral_scalar)
+            remaining_fields = ekd.create_fieldlist(gridpoint)
 
         # Convert vorticity/divergence to u/v fields on target grid directly
         with profile("Vordiv to UV conversion"):
@@ -91,10 +107,18 @@ class FDBPlusPreProcessor(Processor):
             regridded_remaining_fields = self.regrid_processor.forward(remaining_fields)
 
         # combine u/v, spectral scalar and regridded remaining fields
-        combined_fields = u_v_fields + spectral_gg_fields + regridded_remaining_fields
+        combined_fields = ekd.create_fieldlist([*u_v_fields, *spectral_gg_fields, *regridded_remaining_fields])
         state["fields"] = combined_fields
-        state["latitudes"] = next(iter(regridded_remaining_fields)).metadata().geography.latitudes()
-        state["longitudes"] = next(iter(regridded_remaining_fields)).metadata().geography.longitudes()
+
+        if len(regridded_remaining_fields) > 0:
+            latitudes, longitudes = next(iter(regridded_remaining_fields)).geography.latlons(flatten=True)
+        else:
+            # Spectral-only input: the transformed fields carry no geography, so the coordinates
+            # of the target grid are computed directly.
+            # Copies, as the cached arrays are shared between calls.
+            latitudes, longitudes = (a.copy() for a in _grid_latlons(self.target_grid))
+        state["latitudes"] = latitudes
+        state["longitudes"] = longitudes
 
         return state
 
