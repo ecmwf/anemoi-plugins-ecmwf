@@ -357,6 +357,7 @@ class MultioOutputPlugin(Output):
             with multio.MultioPlan(self._plan):  # type: ignore
                 self._server = multio.Multio()
 
+        LOG.debug("Multio server initialized.")
         self._server.open_connections()
         user_metadata = self._user_defined_metadata.model_dump(exclude_none=True, by_alias=True)
         user_metadata.pop("hindcast_reference_date", None)
@@ -364,6 +365,7 @@ class MultioOutputPlugin(Output):
         if user_metadata.get("stream") == originkey:
             user_metadata.pop("stream")
 
+        LOG.info(f"Writing parametrization with user metadata: {user_metadata}")
         self._server.write_parametrization(user_metadata)
 
     def write_initial_state(self, state: State) -> None:
@@ -461,7 +463,9 @@ class MultioOutputPlugin(Output):
             # Removes ValueError: ndarray is not C-contiguous
             # Replace NaNs with a missing value
             field, missing_value_keys = _fill_missing(field.copy(order="C"))
-
+            LOG.debug(
+                f"Prepared field for writing with metadata: {dict(**metadata.model_dump(exclude_none=True, by_alias=True), **extra_keys)} and missing value keys: {missing_value_keys}"
+            )
             self._server.write_field(
                 {
                     **metadata.model_dump(exclude_none=True, by_alias=True),
@@ -477,6 +481,7 @@ class MultioOutputPlugin(Output):
         if self._server is None:
             raise RuntimeError("Multio server is not open to close, call `.open()` first.")
 
+        LOG.debug("Closing Multio server.")
         self._server.flush()
         self._server.close_connections()
         self._server = None
