@@ -463,9 +463,10 @@ class MultioOutputPlugin(Output):
             # Removes ValueError: ndarray is not C-contiguous
             # Replace NaNs with a missing value
             field, missing_value_keys = _fill_missing(field.copy(order="C"))
-            LOG.debug(
-                f"Prepared field for writing with metadata: {dict(**metadata.model_dump(exclude_none=True, by_alias=True), **extra_keys)} and missing value keys: {missing_value_keys}"
-            )
+            if LOG.isEnabledFor(logging.DEBUG):
+                LOG.debug(
+                    f"Prepared field for writing with metadata: {dict(**metadata.model_dump(exclude_none=True, by_alias=True), **extra_keys)} and missing value keys: {missing_value_keys}"
+                )
             self._server.write_field(
                 {
                     **metadata.model_dump(exclude_none=True, by_alias=True),
