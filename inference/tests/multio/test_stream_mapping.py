@@ -11,7 +11,7 @@
 
 When the user-defined stream is ``ORIGIN``, the stream written for each field is
 taken from the variable's GRIB keys (default ``oper``). It is then remapped to
-the ensemble stream if ``number`` is set, and to the hindcast stream if
+the ensemble stream if ``number`` is set or ``type`` is ``cf``/``pf``, and to the hindcast stream if
 ``hindcast_reference_date`` is set.
 """
 
@@ -60,8 +60,22 @@ def _plugin_with_user_metadata(**user_metadata: Any) -> MultioOutputPlugin:
         (HINDCAST_METADATA, False, True),
         ({**ENSEMBLE_METADATA, **HINDCAST_METADATA}, True, True),
         ({"number": 0, "numberOfForecastsInEnsemble": 51}, True, False),  # number 0 is still an ensemble member
+        ({"type": "cf"}, True, False),  # control forecast without number
+        ({"type": "pf"}, True, False),  # perturbed forecast without number
+        ({"type": "fc"}, False, False),
+        ({"type": "cf", **HINDCAST_METADATA}, True, True),
     ],
-    ids=["deterministic", "ensemble", "hindcast", "ensemble-hindcast", "ensemble-number-zero"],
+    ids=[
+        "deterministic",
+        "ensemble",
+        "hindcast",
+        "ensemble-hindcast",
+        "ensemble-number-zero",
+        "type-cf",
+        "type-pf",
+        "type-fc",
+        "type-cf-hindcast",
+    ],
 )
 def test_is_ensemble_and_is_hindcast(extra, expected_ensemble, expected_hindcast):
     plugin = _plugin_with_user_metadata(**extra)
@@ -165,6 +179,19 @@ def _written_metadata(
         # Streams that are already ensemble streams are not remapped by the ensemble table
         (ENSEMBLE_METADATA, "enfo", "enfo"),
         (ENSEMBLE_METADATA, "waef", "waef"),
+        # Ensemble type without number
+        ({"type": "cf"}, None, "enfo"),
+        ({"type": "cf"}, "oper", "enfo"),
+        ({"type": "cf"}, "wave", "waef"),
+        ({"type": "pf"}, None, "enfo"),
+        ({"type": "pf"}, "oper", "enfo"),
+        ({"type": "pf"}, "wave", "waef"),
+        # Deterministic type without number
+        ({"type": "fc"}, "oper", "oper"),
+        ({"type": "fc"}, "wave", "wave"),
+        # Ensemble type + hindcast
+        ({"type": "cf", **HINDCAST_METADATA}, "oper", "enfh"),
+        ({"type": "cf", **HINDCAST_METADATA}, "wave", "enwh"),
     ],
     ids=[
         "deterministic-default",
@@ -184,6 +211,16 @@ def _written_metadata(
         "ensemble-hindcast-unknown",
         "ensemble-already-enfo",
         "ensemble-already-waef",
+        "type-cf-default",
+        "type-cf-oper",
+        "type-cf-wave",
+        "type-pf-default",
+        "type-pf-oper",
+        "type-pf-wave",
+        "type-fc-oper",
+        "type-fc-wave",
+        "type-cf-hindcast-oper",
+        "type-cf-hindcast-wave",
     ],
 )
 def test_origin_stream_mapping(mock_multio_server, mock_state, extra, variable_stream, expected):
