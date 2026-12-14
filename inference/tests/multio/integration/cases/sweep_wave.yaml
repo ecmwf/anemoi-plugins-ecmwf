@@ -105,7 +105,7 @@ cases:
 
   # --- ocean 2D (o2d) parameters -------------------------------------------
   # eccodes exposes ``step`` as a string for stream oper on o2d, so the step is
-  # checked through stepRange instead.
+  # checked through stepRange instead (https://github.com/ecmwf/eccodes/issues/786).
   - name: o2d-siconc-step0
     variable:
       name: siconc
