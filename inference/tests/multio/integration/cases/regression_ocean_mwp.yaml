@@ -62,10 +62,10 @@ cases:
       stream: wave
     variable:
       name: mwp
-      mars: {param: mwp, levtype: o2d}
+      mars: {param: mwp, levtype: sfc}
     expect:
       shortName: mwp
-      levtype: o2d
+      levtype: sfc
       stream: wave
 
   - name: mwp-waef
