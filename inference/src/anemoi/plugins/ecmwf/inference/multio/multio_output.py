@@ -40,6 +40,9 @@ CONVERT_PARAM_TO_PARAMID = True
 LOG = logging.getLogger(__name__)
 
 
+ENSEMBLE_TYPES = {"cf", "pf"}
+"""MARS types (control and perturbed forecast) that always denote an ensemble run."""
+
 STREAM_MAPPING = {
     "ensemble": {
         "oper": "enfo",
@@ -317,7 +320,8 @@ class MultioOutputPlugin(Output):
 
     @property
     def is_ensemble(self) -> bool:
-        return self._user_defined_metadata.number is not None
+        """Whether the output is an ensemble: a member ``number`` is set or the ``type`` is an ensemble type."""
+        return self._user_defined_metadata.number is not None or self._user_defined_metadata.type in ENSEMBLE_TYPES
 
     @property
     def is_hindcast(self) -> bool:
