@@ -52,6 +52,9 @@ plan:
   name: "mwp_wave_encoding"
   actions:
     - type: mars2mars
+      preserve-streams:
+        - wave
+        - waef
     - type: encode-mtg2
 
 cases:
@@ -75,8 +78,8 @@ cases:
       stream: waef
     variable:
       name: mwp
-      mars: {param: mwp, levtype: o2d}
+      mars: {param: mwp, levtype: sfc}
     expect:
       shortName: mwp
-      levtype: o2d
+      levtype: sfc
       stream: waef

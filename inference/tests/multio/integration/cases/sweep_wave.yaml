@@ -47,6 +47,14 @@ defaults:
     time: 0000
   step: 0
 
+plan:
+  name: "sweep_wave"
+  actions:
+    - type: mars2mars
+      preserve-streams:
+        - wave
+    - type: encode-mtg2
+
 cases:
   # --- wave surface (sfc) parameters ---------------------------------------
   - name: sfc-h2530-step0
