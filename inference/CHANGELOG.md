@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.2](https://github.com/ecmwf/anemoi-plugins-ecmwf/compare/inference-0.9.1...inference-0.9.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **inference/multio:** treat cf/pf types as ensemble for stream mapping ([#150](https://github.com/ecmwf/anemoi-plugins-ecmwf/issues/150)) ([08616db](https://github.com/ecmwf/anemoi-plugins-ecmwf/commit/08616db775ef73bd0f47afa039bddb38c60849d3))
+
 ## [0.9.1](https://github.com/ecmwf/anemoi-plugins-ecmwf/compare/inference-0.9.0...inference-0.9.1) (2026-11-25)
 
 
